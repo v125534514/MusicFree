@@ -13,7 +13,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: v1.0.0                 # 钉死版本，别用 main
+          ref: 164bd255c0715d50f665155ba1e0ed9dd381e9cf   # v1.0.0 的 commit SHA
           submodules: recursive       # TagLib C++ 子模块，必须拉
 
       - name: Setup Node
