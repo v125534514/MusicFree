@@ -1,19 +1,80 @@
 name: Build MusicFree iOS IPA
 
 on:
-  workflow_dispatch:          # 手动触发
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '选择要构建的版本'
+        required: true
+        default: 'v1.0.0'
+        type: choice
+        options:
+          - v1.0.0
+          - v1.0.1
+          - master
+          - custom
+      custom_ref:
+        description: '自定义版本（仅当上面选 custom 时填）：tag / 分支 / commit SHA'
+        required: false
+        default: ''
+        type: string
   push:
-    tags: ['v*']              # 打 tag 自动触发
+    tags: ['v*']              # 打 tag 自动触发；此时 inputs 为空，自动用推送的 tag
 
 jobs:
   build:
     runs-on: macos-26         # Xcode 26.6 + Node 24，满足 RN 0.88
 
     steps:
+      # 把「选择的版本」映射成真实 ref；这个 fork 没有 tag，所以版本靠 commit SHA 锁定
+      - name: Resolve build version
+        id: resolve
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          CUSTOM_REF: ${{ inputs.custom_ref }}
+          PUSH_REF: ${{ github.ref }}
+          PUSH_REF_NAME: ${{ github.ref_name }}
+        run: |
+          case "$INPUT_VERSION" in
+            v1.0.0)
+              REF="164bd255c0715d50f665155ba1e0ed9dd381e9cf"
+              LABEL="v1.0.0"
+              ;;
+            v1.0.1)
+              REF="7c3c0bf1cc0ac0011a60a90574ecf3a61d202aa2"
+              LABEL="v1.0.1"
+              ;;
+            master)
+              REF="master"
+              LABEL="master"
+              ;;
+            custom)
+              if [ -z "$CUSTOM_REF" ]; then
+                echo "::error::选择了 custom，但没有填写 custom_ref"
+                exit 1
+              fi
+              REF="$CUSTOM_REF"
+              LABEL="custom-$(printf '%s' "$CUSTOM_REF" | sed 's#[\/ ]#_#g' | cut -c1-40)"
+              ;;
+            '')
+              # push tag 自动触发
+              REF="$PUSH_REF"
+              LABEL="$PUSH_REF_NAME"
+              ;;
+            *)
+              echo "::error::未知版本选项: $INPUT_VERSION"
+              exit 1
+              ;;
+          esac
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "label=$LABEL" >> "$GITHUB_OUTPUT"
+          echo "构建版本: $LABEL ($REF)"
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: 164bd255c0715d50f665155ba1e0ed9dd381e9cf   # v1.0.0 的 commit SHA
+          ref: ${{ steps.resolve.outputs.ref }}
           submodules: recursive       # TagLib C++ 子模块，必须拉
 
       - name: Setup Node
@@ -22,7 +83,7 @@ jobs:
           node-version: '24'          # RN 0.88 要求 ^22.13 || ^24.3
 
       - name: Install JS deps
-        run: npm ci                   # v1.0.0 用 package-lock.json
+        run: npm ci                   # 用所选版本自带的 package-lock.json
 
       - name: Install CocoaPods
         run: |
@@ -49,14 +110,16 @@ jobs:
             ONLY_ACTIVE_ARCH=NO
 
       - name: Pack unsigned IPA
+        env:
+          LABEL: ${{ steps.resolve.outputs.label }}
         run: |
           mkdir -p Payload
           cp -R ios/build/MusicFree.xcarchive/Products/Applications/MusicFree.app Payload/
-          zip -qr MusicFree-v1.0.0-unsigned.ipa Payload
+          zip -qr "MusicFree-${LABEL}-unsigned.ipa" Payload
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: MusicFree-v1.0.0-unsigned
-          path: MusicFree-v1.0.0-unsigned.ipa
+          name: MusicFree-${{ steps.resolve.outputs.label }}-unsigned
+          path: MusicFree-*.ipa
           retention-days: 30
